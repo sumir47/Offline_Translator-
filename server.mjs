@@ -10,7 +10,9 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PREFERRED_PORT = Number(process.env.PORT) || 8080;
+const CANDIDATE_PORTS = process.env.PORT
+  ? [Number(process.env.PORT), 8765, 3456, 4173, 5500, 9090, 18080, 0]
+  : [8765, 3456, 4173, 5500, 9090, 18080, 8080, 0];
 const AUTO_OPEN = process.argv.includes("--open");
 
 const MIME_TYPES = {
@@ -140,13 +142,17 @@ function createAppServer() {
   });
 }
 
-function startListening(port, attemptsLeft = 10) {
+function startListening(portIndex = 0) {
+  const port = CANDIDATE_PORTS[portIndex] ?? 0;
   const server = createAppServer();
 
   server.once("error", (err) => {
-    if (err.code === "EADDRINUSE" && attemptsLeft > 0) {
-      console.log(`Port ${port} is busy, trying port ${port + 1}...`);
-      startListening(port + 1, attemptsLeft - 1);
+    if ((err.code === "EADDRINUSE" || err.code === "EACCES") && portIndex + 1 < CANDIDATE_PORTS.length) {
+      const nextPort = CANDIDATE_PORTS[portIndex + 1];
+      console.log(
+        `Port ${port} unavailable (${err.code}), switching to ${nextPort === 0 ? "OS-assigned free port" : "port " + nextPort}...`
+      );
+      startListening(portIndex + 1);
     } else {
       console.error("Server error:", err);
       process.exit(1);
@@ -154,7 +160,9 @@ function startListening(port, attemptsLeft = 10) {
   });
 
   server.listen(port, "127.0.0.1", () => {
-    const url = `http://localhost:${port}`;
+    const addr = server.address();
+    const actualPort = typeof addr === "object" && addr ? addr.port : port;
+    const url = `http://localhost:${actualPort}`;
     const found = scanLocalModels();
     console.log(`\n========================================================`);
     console.log(`  TinyASR Offline Translator — Local PC Mode`);
@@ -169,4 +177,4 @@ function startListening(port, attemptsLeft = 10) {
   });
 }
 
-startListening(PREFERRED_PORT);
+startListening(0);

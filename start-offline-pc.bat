@@ -37,8 +37,8 @@ if errorlevel 1 (
 goto :eof
 
 :run_python
-echo Starting with Python on http://localhost:8080 ...
-start "" cmd /c "timeout /t 1 /nobreak >nul & start """" http://localhost:8080"
-"%PY_EXE%" -m http.server 8080 --bind 127.0.0.1
+echo Starting with Python on http://localhost:8765 ...
+start "" cmd /c "timeout /t 1 /nobreak >nul & start """" http://localhost:8765"
+"%PY_EXE%" -m http.server 8765 --bind 127.0.0.1
 pause
 goto :eof
