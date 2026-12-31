@@ -52,9 +52,9 @@ Then on GitHub:
 ## 💻 2. Run Locally on PC (100% Offline)
 
 ### Option A: One-Click Local Start (Downloads & Caches Models Once in Browser)
-Double-click **`start-offline-pc.bat`** (or run `node server.mjs`) and open:
+Double-click **`start-offline-pc.bat`** (or run `node server.mjs --open`) and it will automatically start the local server and open:
 ```text
-http://localhost:8080
+http://localhost:8765
 ```
 Click **`⚡ Cache Pair Offline`** once while online (or import `.tzf.gz` files via **`📦 Offline Models → Import Local .tzf / .tzf.gz from PC`**). Disconnect Wi-Fi anytime — everything runs locally on your PC CPU!
 
