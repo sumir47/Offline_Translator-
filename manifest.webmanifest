@@ -1,0 +1,18 @@
+{
+  "name": "TinyASR Offline Voice & Text Translator",
+  "short_name": "Offline Translator",
+  "description": "100% On-Device Offline Speech Recognition & Translator powered by Telegram TinyASR (WASM INT4) and Transformers.js ONNX.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+# Keep core TinyASR WASM + Silero VAD + TinyLID + TinyPar + Transformers.js ORT WASM tracked in git (< 38 MB total)
+# Ignore large optional pre-downloaded .tzf.gz language packs & local translation ONNX weights so GitHub pushes never hit the 100 MB file limit.
+
+node_modules/
+.DS_Store
+Thumbs.db
+
+models/*.tzf
+models/*.tzf.gz
+models/translation/

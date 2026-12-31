@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2563eb">
+  <meta name="description" content="100% On-Device Offline Voice & Text Translator powered by Telegram TinyASR (INT4 Zipformer WASM) and ONNX Machine Translation.">
+  <title>Offline Voice & Text Translator — Powered by Telegram TinyASR</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./css/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="./assets/icon.svg" alt="Offline Translator Icon" class="brand-icon">
+        <div>
+          <h1>TinyASR Offline Translator</h1>
+          <div class="brand-sub">
+            100% On-Device Speech-to-Text (<a href="https://huggingface.co/TelegramMessenger/TinyASR" target="_blank" rel="noopener">TelegramMessenger/TinyASR</a>) + Offline Neural Translation
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-badges">
+        <span id="netBadge" class="badge online"><span class="dot"></span><span id="netText">Online · Caching Ready</span></span>
+        <span id="wasmBadge" class="badge">⚙️ Booting WASM…</span>
+        <button id="installPwaBtn" class="btn-teal" hidden>⬇ Install Offline App</button>
+        <button id="offlineModalBtn" title="Pre-download or import language packs for 100% offline use">📦 Offline Models</button>
+        <button id="themeBtn" class="btn-ghost" title="Toggle Dark/Light Theme">🌓</button>
+      </div>
+    </header>
+
+    <!-- Language & Engine Controls -->
+    <section class="control-card">
+      <div class="lang-row">
+        <!-- Spoken / Source Language -->
+        <div class="field-group">
+          <div class="field-label">
+            <span>Spoken / Source Language (TinyASR 75+ Langs)</span>
+            <span id="srcPackStatus"></span>
+          </div>
+          <div class="select-pair">
+            <select id="asrModelSelect" disabled aria-label="TinyASR Speech Pack"></select>
+            <select id="srcLangSelect" disabled aria-label="Spoken Language Variant"></select>
+          </div>
+        </div>
+
+        <button id="swapLangsBtn" class="swap-btn" title="Swap Source and Target Languages">⇄</button>
+
+        <!-- Target Translation Language & Engine -->
+        <div class="field-group">
+          <div class="field-label">
+            <span>Translate Into (Offline Neural MT)</span>
+            <span id="mtPlanLabel"></span>
+          </div>
+          <div class="select-pair">
+            <select id="tgtLangSelect" aria-label="Target Translation Language"></select>
+            <select id="mtEngineSelect" title="Select Offline Translation Engine" aria-label="Offline Translation Engine">
+              <option value="auto">⚡ Smart Auto (Fastest Offline)</option>
+              <option value="opus">🪶 Compact Opus-MT (~90 MB)</option>
+              <option value="m2m100">🌍 M2M-100 Direct (100 Langs · ~470 MB)</option>
+              <option value="nllb200">🎯 NLLB-200 Universal (200 Langs · ~1.1 GB)</option>
+              <option value="browser-ai">🧠 Browser Built-in AI (0 MB + ONNX Fallback)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Toolbar -->
+      <div class="action-row">
+        <div class="action-left">
+          <button id="micBtn" class="btn-primary btn-record" disabled>● Speak &amp; Translate</button>
+          <div id="micMeter" class="mic-meter" title="Microphone Input Level"><div id="micMeterFill" class="mic-meter-fill"></div></div>
+
+          <label id="fileLabel" class="btn-label disabled">
+            📁 Audio / Video File…
+            <input type="file" id="audioFileInput" accept="audio/*,video/*" disabled>
+          </label>
+
+          <button id="editModeBtn" title="Type or paste text directly to translate offline">✏️ Type / Edit Text</button>
+          <button id="translateNowBtn" title="Run offline translation on current source text">🌐 Translate Now</button>
+        </div>
+
+        <div class="action-right">
+          <label class="checkbox-inline" title="Automatically translate speech as sentences arrive">
+            <input type="checkbox" id="autoTranslateChk" checked>
+            Auto-translate speech
+          </label>
+          <label class="checkbox-inline" title="Automatically speak finished translations aloud using offline system voices">
+            <input type="checkbox" id="autoSpeakChk">
+            Auto-speak (TTS)
+          </label>
+          <button id="prepareOfflineBtn" class="btn-teal" title="Pre-download current Speech + Translation models so this pair works 100% offline">
+            ⚡ Cache Pair Offline
+          </button>
+          <button id="clearBtn">🗑 Clear</button>
+        </div>
+      </div>
+
+      <!-- Download / Model Load Progress Banner -->
+      <div id="progressBanner" class="progress-banner" hidden>
+        <div class="progress-header">
+          <span id="progressTitle">Downloading offline model…</span>
+          <span id="progressDetail">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Status & TinyLID Spoken Language Detection Strip -->
+    <div class="status-strip">
+      <div id="statusText">Initializing TinyASR WebAssembly &amp; Silero VAD…</div>
+      <div id="lidText" class="lid-pill" hidden></div>
+    </div>
+
+    <!-- Synchronized Audio / Video Playback -->
+    <video id="mediaPlayer" controls></video>
+
+    <!-- Dual Bilingual Transcript & Translation Workspace -->
+    <section class="bilingual-grid">
+      <!-- Source Transcript / Text Input Pane -->
+      <div class="pane">
+        <div class="pane-header">
+          <div class="pane-title">
+            <span>🎤 Source Transcript</span>
+            <span id="detectedLangBadge" class="pane-tag">Auto</span>
+          </div>
+          <div class="pane-tools">
+            <button id="saveWavBtn" class="btn-ghost" hidden title="Save recorded 16 kHz WAV audio">🎵 WAV</button>
+            <button id="copySrcBtn" class="btn-ghost" title="Copy source transcript">📋 Copy</button>
+          </div>
+        </div>
+
+        <div id="transcriptView" class="pane-body">
+          <span class="placeholder-msg">Click "● Speak &amp; Translate", drop an audio/video file anywhere on the page, or click "✏️ Type / Edit Text" to translate offline.</span>
+        </div>
+        <textarea id="sourceTextarea" class="pane-textarea" hidden placeholder="Type or paste text in any language here to translate 100% offline…"></textarea>
+
+        <div class="pane-footer">
+          <span id="srcStats">0 words · No audio leaves your device</span>
+          <span>Click any transcribed word to play from its timestamp</span>
+        </div>
+      </div>
+
+      <!-- Target Offline Translation Pane -->
+      <div class="pane">
+        <div class="pane-header">
+          <div class="pane-title">
+            <span>🌐 Offline Translation</span>
+            <span id="targetLangBadge" class="pane-tag">English</span>
+          </div>
+          <div class="pane-tools">
+            <button id="speakTransBtn" class="btn-ghost" title="Speak translation aloud using offline OS voice">🔊 Speak</button>
+            <button id="exportSrtBtn" class="btn-ghost" title="Export timestamped .SRT subtitles">🎬 .SRT</button>
+            <button id="exportTxtBtn" class="btn-ghost" title="Download bilingual transcript + translation (.txt)">💾 .TXT</button>
+            <button id="copyTransBtn" class="btn-ghost" title="Copy translated text">📋 Copy</button>
+          </div>
+        </div>
+
+        <div id="translationView" class="pane-body">
+          <span class="placeholder-msg">Offline neural translation appears here automatically.</span>
+        </div>
+
+        <div class="pane-footer">
+          <span id="transStats">Ready · Local WASM / ONNX</span>
+          <span id="transLatency"></span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Offline Models Manager Modal -->
+  <div id="offlineModal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="offlineModalTitle">
+      <div class="modal-header">
+        <h2 id="offlineModalTitle">📦 Offline Language Packs &amp; PC Storage Manager</h2>
+        <button id="closeModalBtn" class="btn-ghost">✕ Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="pack-section">
+          <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+            <div>
+              <h3>Offline Storage Status</h3>
+              <p class="pack-desc" id="storageQuotaText">Models downloaded once are stored in IndexedDB &amp; Browser Cache Storage so this page works with zero internet.</p>
+            </div>
+            <label class="btn-label btn-teal">
+              📂 Import Local .tzf / .tzf.gz from PC
+              <input type="file" id="importTzfInput" accept=".tzf,.gz">
+            </label>
+          </div>
+        </div>
+
+        <div class="pack-section">
+          <h3>1. Active Pair Quick-Cache</h3>
+          <p class="pack-desc">Pre-download both the TinyASR INT4 Speech Model and the Neural Translation ONNX Model for your currently selected pair.</p>
+          <div id="activePairCard" class="pack-item"></div>
+        </div>
+
+        <div class="pack-section">
+          <h3>2. Telegram TinyASR Speech Recognition Packs (INT4 Zipformer · ~31–38 MB each)</h3>
+          <p class="pack-desc">Stored persistently in IndexedDB. You can also export any cached pack to `.tzf.gz` for air-gapped PCs.</p>
+          <div id="asrPackList" class="pack-list"></div>
+        </div>
+
+        <div class="pack-section">
+          <h3>3. Offline Neural Translation Models (Quantized INT8 ONNX)</h3>
+          <p class="pack-desc">Stored persistently in Cache Storage (`transformers-cache`).</p>
+          <div id="mtPackList" class="pack-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Embedded TinyASR Multi-Threaded WASM Worker Sources (Zero-dependency C/WASM ABI bridge) -->
+  <script id="threads-src" type="text/plain">
+let MEM, H = 0, ctl, runTask;
+const mem = () => new Uint8Array(MEM.buffer);
+function str(p) { if (!p) return null; const m = mem(); let e = p; while (m[e]) e++; return new TextDecoder().decode(m.slice(p, e)); }
+const SPIN = 2000;
+function parallel_for(n, task, ctx) {
+  ctl[1] = n; ctl[4] = task; ctl[5] = ctx; Atomics.store(ctl, 2, 0); Atomics.store(ctl, 3, 0);
+  Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
+  for (;;) { const i = Atomics.add(ctl, 2, 1); if (i >= n) break; runTask(task, ctx, i); }
+  for (let k = 0, done; (done = Atomics.load(ctl, 3)) < H; k++) if (k > SPIN) Atomics.wait(ctl, 3, done, 1);
+}
+async function instantiate(m, name) {
+  const now = () => performance.now() / 1000;
+  if (m.mt && m.threads > 1 && self.crossOriginIsolated && typeof SharedArrayBuffer === "function") {
+    const helpers = [];
+    let src, timeout;
+    try {
+      MEM = new WebAssembly.Memory({ initial: 1024, maximum: 16384, shared: true });
+      ctl = new Int32Array(new SharedArrayBuffer(64));
+      const mod = new WebAssembly.Module(m.mt);
+      const ex = new WebAssembly.Instance(mod, { env: { memory: MEM, now, parallel_for } }).exports;
+      runTask = ex[name + "_web_task"];
+      if (!runTask) throw new Error("not a threaded build");
+      const STACK = 1 << 20, alloc = ex[name + "_alloc"];
+      src = URL.createObjectURL(new Blob([m.helper], { type: "text/javascript" }));
+      await new Promise((resolve, reject) => {
+        let up = 0;
+        timeout = setTimeout(() => reject(new Error("helper startup timed out")), 10000);
+        for (let k = 1; k < m.threads; k++) {
+          const w = new Worker(src);
+          helpers.push(w);
+          w.onerror = w.onmessageerror = e => { e.preventDefault(); reject(e); };
+          w.onmessage = () => { if (++up === m.threads - 1) resolve(); };
+          w.postMessage({ mod, name, memory: MEM, ctl, top: alloc(STACK) + STACK, tls: alloc(ex.__tls_size.value), spin: SPIN });
+        }
+      });
+      H = helpers.length;
+      for (const w of helpers) w.onerror = w.onmessageerror = w.onmessage = null;
+      return ex;
+    } catch (err) {
+      helpers.forEach(w => w.terminate());
+      runTask = null;
+      console.warn(name + ": falling back to 1 thread", err);
+    } finally {
+      clearTimeout(timeout);
+      if (src) URL.revokeObjectURL(src);
+    }
+  }
+  const ex = new WebAssembly.Instance(new WebAssembly.Module(m.wasm), { env: { now } }).exports;
+  MEM = ex.memory;
+  return ex;
+}
+  </script>
+
+  <script id="worker-src" type="text/plain">
+let x = null;
+const models = {};
+const BEAM = 1;
+let S = 0, M = 0;
+function put(b) { const p = x.tinyasr_alloc(b.length); mem().set(b, p); return [p, b.length]; }
+function cstr(s) { return put(new TextEncoder().encode(s + "\0")); }
+function free([p, n]) { x.tinyasr_dealloc(p, n); }
+function withPcm(a, f) {
+  const p = x.tinyasr_alloc(a.length * 4);
+  new Float32Array(MEM.buffer, p, a.length).set(a);
+  try { return f(p); } finally { x.tinyasr_dealloc(p, a.length * 4); }
+}
+let vad = null, para = null;
+
+function load(file, buf) {
+  if (models[file]) return;
+  const a = put(new Uint8Array(buf)), v = put(vad), err = x.tinyasr_alloc(256);
+  const m = x.tinyasr_load(a[0], a[1], v[0], v[1], err, 256);
+  free(a); free(v);
+  const e = str(err); x.tinyasr_dealloc(err, 256);
+  if (!m) throw new Error(e || "could not load " + file);
+  if (para) {
+    const pb = put(para), pe = x.tinyasr_alloc(256);
+    x.tinyasr_set_para(m, pb[0], pb[1], pe, 256);
+    free(pb); x.tinyasr_dealloc(pe, 256);
+  }
+  if (H) x.tinyasr_set_parallel_for(m, x.tinyasr_web_parallel_for(), 0, H + 1);
+  models[file] = m;
+}
+function create(make, lang) {
+  const l = cstr(lang || ""), err = x.tinyasr_alloc(512);
+  mem()[err] = 0;
+  const p = make(l[0], err, 512), e = str(err);
+  free(l); x.tinyasr_dealloc(err, 512);
+  if (!p) throw new Error(e || "could not start recognition");
+  return p;
+}
+const newSession = lang => create((l, err, n) => x.tinyasr_session_new(M, l, x.tinyasr_clock(), BEAM, 0, err, n), lang);
+function stop() {
+  if (!S) return;
+  postMessage({ type: "events", ev: JSON.parse(str(x.tinyasr_session_finish(S))) });
+  x.tinyasr_session_free(S); S = 0;
+}
+
+onmessage = async ev => {
+  const m = ev.data;
+  try {
+    if (m.type === "init") {
+      vad = new Uint8Array(m.vad);
+      para = m.para ? new Uint8Array(m.para) : null;
+      x = await instantiate(m, "tinyasr");
+      postMessage({ type: "ready", threads: H + 1 });
+    } else if (m.type === "model") {
+      const t = performance.now();
+      load(m.file, m.buf);
+      postMessage({ type: "loaded", file: m.file, ms: performance.now() - t });
+    } else if (m.type === "start") {
+      stop();
+      M = models[m.file];
+      S = newSession(m.lang);
+    } else if (m.type === "replay") {
+      if (S) { x.tinyasr_session_free(S); S = 0; }
+      M = models[m.file];
+      S = newSession(m.lang);
+      const ev = [];
+      for (const c of m.chunks) ev.push(...JSON.parse(str(withPcm(c, p => x.tinyasr_session_push(S, p, c.length)))));
+      postMessage({ type: "events", reset: true, ev });
+      if (m.finish) stop();
+    } else if (m.type === "audio") {
+      if (S) postMessage({ type: "events", ev: JSON.parse(str(withPcm(m.x, p => x.tinyasr_session_push(S, p, m.x.length)))) });
+    } else if (m.type === "stop") {
+      stop(); postMessage({ type: "stopped" });
+    } else if (m.type === "file") {
+      stop();
+      const t = performance.now();
+      const totalSec = m.x.length / 16000;
+      const f = create((l, err, n) => x.tinyasr_file_new(models[m.file], l, BEAM, err, n), m.lang);
+      const drain = () => {
+        for (let r; (r = x.tinyasr_file_next(f));) {
+          postMessage({ type: "events", ev: [{ type: "commit", words: JSON.parse(str(r)) }] });
+          postMessage({ type: "progress", done: totalSec > 0 ? Math.min(1, x.tinyasr_file_position(f) / totalSec) : 1, lang: str(x.tinyasr_file_lang(f)) });
+        }
+      };
+      for (let off = 0; off < m.x.length; off += 80000) {
+        const ch = m.x.subarray(off, Math.min(off + 80000, m.x.length));
+        withPcm(ch, p => x.tinyasr_file_push(f, p, ch.length));
+        drain();
+      }
+      x.tinyasr_file_finish(f);
+      drain();
+      const lang = str(x.tinyasr_file_lang(f));
+      x.tinyasr_file_free(f);
+      postMessage({ type: "filedone", rtf: (performance.now() - t) / 1000 / Math.max(0.01, totalSec), lang });
+    }
+  } catch (err) {
+    postMessage({ type: "error", text: String((err && err.message) || err) });
+  }
+};
+  </script>
+
+  <script id="helper-src" type="text/plain">
+onmessage = ev => {
+  const w = ev.data;
+  const e = new WebAssembly.Instance(w.mod, { env: { memory: w.memory, now: () => performance.now() / 1000, parallel_for: () => { throw new Error("nested parallel step"); } } }).exports;
+  e.__stack_pointer.value = w.top; e.__wasm_init_tls(w.tls);
+  postMessage("up");
+  const ctl = w.ctl, runTask = e[w.name + "_web_task"]; let seen = 0;
+  for (;;) {
+    for (let k = 0; Atomics.load(ctl, 0) === seen; k++) if (k > w.spin) Atomics.wait(ctl, 0, seen);
+    seen = Atomics.load(ctl, 0);
+    const n = ctl[1], task = ctl[4], ctx = ctl[5];
+    for (;;) { const i = Atomics.add(ctl, 2, 1); if (i >= n) break; runTask(task, ctx, i); }
+    Atomics.add(ctl, 3, 1); Atomics.notify(ctl, 3);
+  }
+};
+  </script>
+
+  <script id="lid-src" type="text/plain">
+let ex, h, n;
+onmessage = async ev => {
+  const m = ev.data;
+  if (m.type === "init") {
+    ex = await instantiate(m, "tinyasr");
+    const b = new Uint8Array(m.model), p = ex.tinylid_alloc(b.length);
+    mem().set(b, p);
+    h = ex.tinylid_load(p, b.length); ex.tinylid_dealloc(p, b.length);
+    if (H) ex.tinylid_set_parallel_for(h, ex.tinyasr_web_parallel_for(), 0, H + 1);
+    n = ex.tinylid_num_languages(h);
+    const langs = [];
+    for (let i = 0; i < n; i++) langs.push(str(ex.tinylid_language(h, i)));
+    postMessage({ type: "ready", langs, threads: H + 1 });
+  } else if (m.type === "predict") {
+    const a = ex.tinylid_alloc(m.x.length * 4), o = ex.tinylid_alloc(n * 4);
+    new Float32Array(MEM.buffer, a, m.x.length).set(m.x);
+    const predict = H ? ex.tinylid_predict_parallel : ex.tinylid_predict;
+    const rc = predict(h, a, m.x.length, 16000, 0, o);
+    const probs = new Float32Array(MEM.buffer, o, n).slice();
+    ex.tinylid_dealloc(a, m.x.length * 4); ex.tinylid_dealloc(o, n * 4);
+    postMessage({ type: "probs", id: m.id, probs: rc === 0 ? probs : null });
+  }
+};
+  </script>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
