@@ -99,5 +99,5 @@ $manifest = @{
   translation = $mtFound
 } | ConvertTo-Json -Depth 4
 
-Set-Content -Path (Join-Path $ModelsDir "local-manifest.json") -Value $manifest -Encoding UTF8
-Write-Host "`nDone! Updated models/local-manifest.json. Run start-offline-pc.bat to launch 100% offline!" -ForegroundColor Cyan
+Set-Content -Path (Join-Path $ModelsDir "local-manifest.local.json") -Value $manifest -Encoding UTF8
+Write-Host "`nDone! Saved models/local-manifest.local.json. Run start-offline-pc.bat to launch 100% offline!" -ForegroundColor Cyan

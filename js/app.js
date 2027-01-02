@@ -1293,6 +1293,9 @@ async function runTranslation(force = false) {
   const reqId = ++mtReqSeq;
   activeMtReqId = reqId;
   $("transStats").textContent = `Loading / running ${plan.label}…`;
+  if (!currentTranslatedOutput) {
+    $("translationView").innerHTML = `<span class="placeholder-msg">⏳ Loading ${esc(plan.label)} &amp; translating offline… (first run downloads ~${plan.approxMb} MB model once)</span>`;
+  }
   mtWorker.postMessage({
     type: "translate",
     reqId,
@@ -1313,6 +1316,9 @@ function onTranslationWorkerMessage(ev) {
     hideProgress();
     if (m.reqId === activeMtReqId) {
       $("transStats").textContent = `Translating offline via ${m.label}…`;
+      if (!currentTranslatedOutput) {
+        $("translationView").innerHTML = `<span class="placeholder-msg">⚡ Translating offline with ${esc(m.label)}…</span>`;
+      }
     }
   } else if (m.type === "partial_translation") {
     if (m.reqId === activeMtReqId) {
@@ -1339,12 +1345,15 @@ function onTranslationWorkerMessage(ev) {
     }
   } else if (m.type === "error") {
     hideProgress();
+    lastTranslatedText = ""; // Allow immediate retry
     const waiter = mtPreloadWait.get(m.reqId);
     if (waiter) {
       mtPreloadWait.delete(m.reqId);
       waiter.reject(new Error(m.message));
     }
     $("transStats").textContent = `Translation Error: ${m.message}`;
+    $("translationView").innerHTML = `<span class="placeholder-msg" style="color:var(--danger)">⚠️ Offline Translation Error: ${esc(m.message)}<br><small>If you are offline and haven't cached this language pair yet, connect once and click "⚡ Cache Pair Offline" (or run scripts\\download-offline-models.ps1).</small></span>`;
+    setStatus(`Translation error: ${esc(m.message)}`);
   }
 }
 
@@ -1673,9 +1682,21 @@ async function renderOfflineModal() {
 
 // ---- Register Service Worker (COOP/COEP + Full Offline PWA) & Start ----
 if ("serviceWorker" in navigator && window.isSecureContext) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let refreshingForSw = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (hadController && !refreshingForSw) {
+      refreshingForSw = true;
+      location.reload();
+    }
+  });
+
   navigator.serviceWorker
-    .register("./sw.js")
-    .then(() => navigator.serviceWorker.ready)
+    .register("./sw.js", { updateViaCache: "none" })
+    .then((reg) => {
+      reg.update().catch(() => {});
+      return navigator.serviceWorker.ready;
+    })
     .then(() => {
       if (!self.crossOriginIsolated) {
         let reloaded = false;

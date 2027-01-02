@@ -3,25 +3,31 @@
 
 import { pipeline, env, LogLevel } from "../vendor/transformers/transformers.js";
 
-env.logLevel = LogLevel.ERROR;
+env.logLevel = LogLevel.WARNING;
 env.useBrowserCache = true;
 env.cacheKey = "transformers-cache";
 
-// Point ONNX Runtime Web strictly to our bundled ./vendor/transformers/ directory so offline PC & GitHub Pages never hit jsDelivr
+// CRITICAL: Disable blob-URL WASM factory wrapping (`useWasmCache = false`).
+// Our Service Worker (`sw.js`) already caches `./vendor/transformers/*` for 100% offline use,
+// and wrapping `ort-wasm-simd-threaded.asyncify.mjs` in a `blob:` URL breaks under `COEP: require-corp`
+// when crossOriginIsolated is enabled. Also force `numThreads = 1` inside this dedicated Web Worker
+// so Emscripten never spawns nested `em-pthread` workers.
+env.useWasmCache = false;
+env.useFS = false;
+
 const vendorDir = new URL("../vendor/transformers/", import.meta.url).href;
 if (env.backends?.onnx?.wasm) {
   env.backends.onnx.wasm.wasmPaths = {
     mjs: `${vendorDir}ort-wasm-simd-threaded.asyncify.mjs`,
     wasm: `${vendorDir}ort-wasm-simd-threaded.asyncify.wasm`
   };
-  const threads =
-    self.crossOriginIsolated && typeof SharedArrayBuffer === "function"
-      ? Math.min(4, navigator.hardwareConcurrency || 1)
-      : 1;
-  env.backends.onnx.wasm.numThreads = threads;
+  env.backends.onnx.wasm.numThreads = 1;
+  env.backends.onnx.wasm.proxy = false;
 }
 
-const localModelsBase = new URL("../models/translation/", import.meta.url).href;
+// CRITICAL: Transformers.js v4 requires `localModelPath` to be a URL pathname (not a full `http://...` href),
+// because `isValidUrl(localPath, ['http:', 'https:'])` skips local model loading when an http(s) scheme is present.
+const localModelsPathname = new URL("../models/translation/", import.meta.url).pathname;
 let localTranslationRepos = new Set();
 
 // Keep up to 2 loaded translation pipelines in memory so 2-step Opus pivots don't thrash RAM
@@ -36,7 +42,6 @@ async function getTranslatorPipeline(repo, onProgress) {
     return existing;
   }
 
-  // Evict oldest pipeline if over memory budget
   while (loadedPipelines.size >= MAX_ACTIVE_PIPELINES) {
     const [oldestRepo, oldestPipe] = loadedPipelines.entries().next().value;
     loadedPipelines.delete(oldestRepo);
@@ -53,7 +58,7 @@ async function getTranslatorPipeline(repo, onProgress) {
     dtype: "q8",
     env: {
       allowLocalModels: hasLocalCopy,
-      localModelPath: localModelsBase,
+      localModelPath: localModelsPathname,
       allowRemoteModels: true
     },
     progress_callback: (info) => {
@@ -72,8 +77,8 @@ async function getTranslatorPipeline(repo, onProgress) {
           total: totalSum,
           percent: totalSum > 0 ? Math.min(100, Math.round((loadedSum / totalSum) * 100)) : 0
         });
-      } else if (info.status === "initiate") {
-        onProgress?.({ repo, file: info.file, status: "initiate" });
+      } else if (info.status === "initiate" || info.status === "download") {
+        onProgress?.({ repo, file: info.file, status: info.status, loaded: 0, total: 0 });
       }
     }
   });
@@ -92,7 +97,6 @@ function splitIntoParagraphChunks(text, maxChars = 360) {
     const trimmed = para.trim();
     if (!trimmed) return [];
     if (trimmed.length <= maxChars) return [trimmed];
-    // Split on sentence punctuation across Latin, Devanagari (।), CJK (。！？), Arabic/Urdu (۔؟)
     const sentences = trimmed.match(/[^.!?।。！？۔؟\n]+[.!?।。！？۔؟\n]*/g) || [trimmed];
     const chunks = [];
     let current = "";
@@ -117,7 +121,6 @@ async function runPlanOnText(text, plan, reqId) {
 
   const paraChunks = splitIntoParagraphChunks(text);
 
-  // Load required step pipelines first
   const pipes = [];
   for (const step of plan.steps) {
     const pipe = await getTranslatorPipeline(step.repo, (prog) => {
@@ -150,7 +153,6 @@ async function runPlanOnText(text, plan, reqId) {
     }
     translatedParagraphs.push(outChunks.join(" "));
 
-    // Stream intermediate paragraphs back to UI on long files
     if (paraChunks.length > 1) {
       self.postMessage({
         type: "partial_translation",
@@ -172,7 +174,7 @@ self.onmessage = async (event) => {
       }
       self.postMessage({
         type: "configured",
-        threads: env.backends?.onnx?.wasm?.numThreads || 1
+        threads: 1
       });
       return;
     }
@@ -201,6 +203,7 @@ self.onmessage = async (event) => {
       });
     }
   } catch (err) {
+    console.error("[Translator Worker Error]", err);
     self.postMessage({
       type: "error",
       reqId: msg?.reqId,

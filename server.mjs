@@ -127,8 +127,30 @@ function createAppServer() {
       const ext = path.extname(safePath).toLowerCase();
       const contentType = MIME_TYPES[ext] || "application/octet-stream";
 
+      // Support HTTP Range requests (used by Transformers.js v4 `bytes=0-0` metadata probes)
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && req.method === "GET") {
+        const m = rangeHeader.match(/bytes=(\d+)-(\d*)/);
+        if (m) {
+          const start = parseInt(m[1], 10);
+          const end = m[2] ? Math.min(stat.size - 1, parseInt(m[2], 10)) : stat.size - 1;
+          if (start >= 0 && start < stat.size && end >= start) {
+            res.writeHead(206, {
+              ...commonHeaders,
+              "Content-Type": contentType,
+              "Accept-Ranges": "bytes",
+              "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+              "Content-Length": end - start + 1
+            });
+            fs.createReadStream(safePath, { start, end }).pipe(res);
+            return;
+          }
+        }
+      }
+
       res.writeHead(200, {
         ...commonHeaders,
+        "Accept-Ranges": "bytes",
         "Content-Type": contentType,
         "Content-Length": stat.size
       });

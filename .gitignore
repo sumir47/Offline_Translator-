@@ -8,3 +8,4 @@ Thumbs.db
 models/*.tzf
 models/*.tzf.gz
 models/translation/
+models/local-manifest.local.json

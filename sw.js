@@ -1,8 +1,9 @@
 // Service Worker for Offline_Translator- (GitHub Pages & Local PC)
-// 1. Injects COOP / COEP / CORP headers so SharedArrayBuffer & multi-threaded WebAssembly work on static GitHub Pages.
+// 1. Injects COOP / COEP / CORP headers on same-origin assets so SharedArrayBuffer & multi-threaded TinyASR WASM work on GitHub Pages.
 // 2. Precaches the full app shell, TinyASR WASM binaries, VAD/LID/Para models, and ONNX Runtime WASM for 100% offline boot.
+// 3. Lets cross-origin CORS fetches (e.g. Hugging Face Hub Range/model streams) bypass SW stream proxying so large ONNX downloads never time out.
 
-const CACHE_NAME = "tinyasr-offline-translator-v1";
+const CACHE_NAME = "tinyasr-offline-translator-v2";
 
 const APP_SHELL = [
   "./",
@@ -43,7 +44,6 @@ function withIsolationHeaders(res) {
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      // Cache items individually so a single optional item never blocks SW install
       await Promise.all(
         APP_SHELL.map(async (url) => {
           try {
@@ -78,49 +78,23 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   const isSameOrigin = url.origin === self.location.origin;
 
-  // Do not store large .tzf.gz or ./models/translation/* weights in APP_SHELL cache
-  // (TinyASR stores .tzf.gz in IndexedDB; Transformers.js stores ONNX weights in 'transformers-cache')
+  // Let external CORS fetches (Hugging Face Hub Range probes & large .onnx downloads) run natively in the browser
+  // without proxying multi-hundred-MB streams through the Service Worker lifetime!
+  if (!isSameOrigin) return;
+
   const isLargeLocalModel =
-    isSameOrigin &&
-    (url.pathname.endsWith(".tzf") ||
-     url.pathname.endsWith(".tzf.gz") ||
-     url.pathname.includes("/models/translation/"));
+    url.pathname.endsWith(".tzf") ||
+    url.pathname.endsWith(".tzf.gz") ||
+    url.pathname.includes("/models/translation/");
 
   const isDynamicLocalManifest =
-    isSameOrigin && url.pathname.endsWith("/models/local-manifest.json");
+    url.pathname.endsWith("/models/local-manifest.json");
 
-  if (isSameOrigin && !isLargeLocalModel && !isDynamicLocalManifest) {
-    event.respondWith(
-      (async () => {
-        const cache = await caches.open(CACHE_NAME);
-        // For navigation requests, fall back to cached ./index.html when offline
-        const cached = await cache.match(req, { ignoreSearch: req.mode === "navigate" });
-        if (cached) {
-          // Refresh in background when online
-          fetch(req).then((fresh) => {
-            if (fresh && fresh.ok) cache.put(req, fresh.clone());
-          }).catch(() => {});
-          return withIsolationHeaders(cached);
-        }
-        try {
-          const netRes = await fetch(req);
-          if (netRes && netRes.ok) {
-            cache.put(req, netRes.clone());
-          }
-          return withIsolationHeaders(netRes);
-        } catch (err) {
-          if (req.mode === "navigate") {
-            const fallback = await cache.match("./index.html");
-            if (fallback) return withIsolationHeaders(fallback);
-          }
-          throw err;
-        }
-      })()
-    );
+  if (isLargeLocalModel) {
+    event.respondWith(fetch(req).then((res) => withIsolationHeaders(res)));
     return;
   }
 
-  // Dynamic local-manifest.json: network-first (so local PC server sees newly dropped models), fallback to cache
   if (isDynamicLocalManifest) {
     event.respondWith(
       (async () => {
@@ -145,8 +119,29 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // External requests (Hugging Face Hub downloads) or large local disk models: stream through with COOP/COEP/CORP headers
   event.respondWith(
-    fetch(req).then((res) => withIsolationHeaders(res))
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(req, { ignoreSearch: req.mode === "navigate" });
+      if (cached) {
+        fetch(req).then((fresh) => {
+          if (fresh && fresh.ok) cache.put(req, fresh.clone());
+        }).catch(() => {});
+        return withIsolationHeaders(cached);
+      }
+      try {
+        const netRes = await fetch(req);
+        if (netRes && netRes.ok) {
+          cache.put(req, netRes.clone());
+        }
+        return withIsolationHeaders(netRes);
+      } catch (err) {
+        if (req.mode === "navigate") {
+          const fallback = await cache.match("./index.html");
+          if (fallback) return withIsolationHeaders(fallback);
+        }
+        throw err;
+      }
+    })()
   );
 });

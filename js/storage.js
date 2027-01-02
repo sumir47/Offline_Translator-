@@ -111,8 +111,19 @@ export async function listCachedAsrPacks() {
 export async function fetchLocalManifest() {
   try {
     const res = await fetch("./models/local-manifest.json", { cache: "no-store" });
-    if (res.ok) return await res.json();
+    if (res.ok) {
+      const data = await res.json();
+      if ((data.asr?.length || data.translation?.length) || !["localhost", "127.0.0.1"].includes(location.hostname)) {
+        return data;
+      }
+    }
   } catch {}
+  if (["localhost", "127.0.0.1"].includes(location.hostname)) {
+    try {
+      const localRes = await fetch("./models/local-manifest.local.json", { cache: "no-store" });
+      if (localRes.ok) return await localRes.json();
+    } catch {}
+  }
   return { asr: [], translation: [] };
 }
 
